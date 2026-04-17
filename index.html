@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>MapQuest Route Finder</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 900px;
+      margin: 40px auto;
+      padding: 0 20px;
+      background: #f4f6f8;
+    }
+    h1 { color: #003366; }
+    .form-group { margin-bottom: 12px; }
+    label { display: block; font-weight: bold; margin-bottom: 4px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 8px;
+      font-size: 14px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      box-sizing: border-box;
+    }
+    button {
+      background: #003366;
+      color: white;
+      padding: 10px 24px;
+      border: none;
+      border-radius: 4px;
+      font-size: 15px;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+    button:hover { background: #0055aa; }
+    #result { margin-top: 30px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: white;
+      margin-top: 12px;
+    }
+    th {
+      background: #003366;
+      color: white;
+      padding: 10px;
+      text-align: left;
+    }
+    td { padding: 9px 10px; border-bottom: 1px solid #ddd; }
+    tr:nth-child(even) { background: #f0f4f8; }
+    .maneuver-table th { background: #0055aa; }
+    h3 { color: #003366; margin-top: 24px; }
+    #error { color: red; font-weight: bold; margin-top: 12px; }
+  </style>
+</head>
+<body>
+
+<h1>🗺️ MapQuest Route Finder</h1>
+
+<div class="form-group">
+  <label>Starting Location:</label>
+  <input type="text" id="from" placeholder="e.g. Manila, Philippines" />
+</div>
+<div class="form-group">
+  <label>Destination:</label>
+  <input type="text" id="to" placeholder="e.g. Quezon City, Philippines" />
+</div>
+<button onclick="getRoute()">Get Route</button>
+<div id="error"></div>
+<div id="result"></div>
+
+<script>
+  const API_KEY = 'vVssiCXEPneRVZjaQeQHrx44yWVGjwxh';
+
+  function safe(val, decimals = 2) {
+    const n = parseFloat(val);
+    return isNaN(n) ? 'N/A' : n.toFixed(decimals);
+  }
+
+  function formatTime(seconds) {
+    if (!seconds) return 'N/A';
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  async function getRoute() {
+    const from = document.getElementById('from').value.trim();
+    const to = document.getElementById('to').value.trim();
+    const errorDiv = document.getElementById('error');
+    const resultDiv = document.getElementById('result');
+
+    errorDiv.textContent = '';
+    resultDiv.innerHTML = '';
+
+    if (!from || !to) {
+      errorDiv.textContent = 'Please enter both a starting location and a destination.';
+      return;
+    }
+
+    const apiUrl = `https://www.mapquestapi.com/directions/v2/route?key=${API_KEY}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&outFormat=json&ambiguities=ignore&routeType=fastest&doReverseGeocode=false&enhancedNarrative=false&avoidTimedConditions=false`;
+    const proxyUrl = 'https://corsproxy.io/?' + encodeURIComponent(apiUrl);
+
+    try {
+      resultDiv.innerHTML = '<p>Loading route...</p>';
+      const response = await fetch(proxyUrl);
+      const data = await response.json();
+
+      const route = data.route || data;
+
+      if (!route || !route.legs || route.legs.length === 0) {
+        errorDiv.textContent = 'No route found. Try different or more specific location names.';
+        resultDiv.innerHTML = '';
+        return;
+      }
+
+      const legs = route.legs[0];
+      const loc0 = route.locations?.[0] || {};
+      const loc1 = route.locations?.[1] || {};
+
+      // --- INPUT TABLE ---
+      let html = `<h3>Input Parameters</h3>
+      <table>
+        <tr><th>Parameter</th><th>Value</th></tr>
+        <tr><td>Starting Location</td><td>${from}</td></tr>
+        <tr><td>Destination</td><td>${to}</td></tr>
+        <tr><td>Route Type</td><td>Fastest</td></tr>
+        <tr><td>API Used</td><td>MapQuest Directions API v2</td></tr>
+      </table>`;
+
+      // --- ROUTE SUMMARY TABLE ---
+      const distMi = parseFloat(route.distance) || 0;
+      html += `<h3>Route Summary</h3>
+      <table>
+        <tr><th>Field</th><th>Value</th></tr>
+        <tr><td>From</td><td>${loc0.adminArea5 || loc0.street || from}, ${loc0.adminArea3 || ''}</td></tr>
+        <tr><td>To</td><td>${loc1.adminArea5 || loc1.street || to}, ${loc1.adminArea3 || ''}</td></tr>
+        <tr><td>Total Distance</td><td>${safe(distMi)} miles (${safe(distMi * 1.60934)} km)</td></tr>
+        <tr><td>Estimated Time</td><td>${route.formattedTime || formatTime(route.time)}</td></tr>
+        <tr><td>Number of Maneuvers</td><td>${legs.maneuvers?.length || 0}</td></tr>
+        <tr><td>Fuel Used (estimated)</td><td>${safe(route.fuelUsed)} gallons</td></tr>
+      </table>`;
+
+      // --- TURN-BY-TURN TABLE ---
+      html += `<h3>Turn-by-Turn Directions</h3>
+      <table class="maneuver-table">
+        <tr><th>#</th><th>Instruction</th><th>Distance (mi)</th><th>Time</th></tr>`;
+      (legs.maneuvers || []).forEach((m, i) => {
+        html += `<tr>
+          <td>${i + 1}</td>
+          <td>${m.narrative || ''}</td>
+          <td>${safe(m.distance)}</td>
+          <td>${formatTime(m.time)}</td>
+        </tr>`;
+      });
+      html += `</table>`;
+
+      resultDiv.innerHTML = html;
+
+    } catch (err) {
+      errorDiv.textContent = 'Error: ' + err.message;
+      resultDiv.innerHTML = '';
+    }
+  }
+</script>
+
+</body>
+</html>
